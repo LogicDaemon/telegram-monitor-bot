@@ -226,6 +226,7 @@ type webhookServer struct {
 	statusRegexp  *regexp.Regexp
 	publisher     *whatsappPublisher
 	state         *webhookState
+	errorStore    *ErrorStore
 }
 
 // newWebhookServer returns nil when the webhook is not fully configured. With
@@ -250,7 +251,7 @@ func missingWebhookFields(secrets *Secrets, settings *Settings) []string {
 	return missing
 }
 
-func newWebhookServer(secrets *Secrets, settings *Settings, publisher *whatsappPublisher) *webhookServer {
+func newWebhookServer(secrets *Secrets, settings *Settings, publisher *whatsappPublisher, errorStore *ErrorStore) *webhookServer {
 	missing := missingWebhookFields(secrets, settings)
 	if len(missing) != 0 {
 		log.Printf("Warning: webhook server is disabled: missing required configuration: %s", strings.Join(missing, ", "))
@@ -271,6 +272,7 @@ func newWebhookServer(secrets *Secrets, settings *Settings, publisher *whatsappP
 		statusRegexp:  statusRegexp,
 		publisher:     publisher,
 		state:         newWebhookState(),
+		errorStore:    errorStore,
 	}
 }
 
@@ -514,8 +516,12 @@ func (s *webhookServer) handleMessages(messages []webhookMessageRecord) {
 			continue
 		}
 
+		replyText := fmt.Sprintf("Связь есть %s", time.Now().Format(time.RFC1123))
+		if report := s.errorStore.Report(); report != nil {
+			replyText += "\n\nПоследние ошибки:\n" + report.String()
+		}
 		reply := whatsappReply{
-			Text:   fmt.Sprintf("Связь есть %s", time.Now().Format(time.RFC1123)),
+			Text:   replyText,
 			Phone:  record.From,
 			UserID: record.FromUserID,
 		}
@@ -526,6 +532,6 @@ func (s *webhookServer) handleMessages(messages []webhookMessageRecord) {
 		// 1-minute cadence; a rejection Meta reports for the answer is not queued,
 		// so the participant sees the failure in the log and can ask again.
 		attempted, retryable, err := s.publisher.publishReply(reply)
-		reportReplyOutcome(attempted, retryable, err)
+		reportReplyOutcome(s.errorStore, attempted, retryable, err)
 	}
 }

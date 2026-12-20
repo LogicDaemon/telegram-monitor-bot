@@ -222,14 +222,16 @@ func (p *whatsappPublisher) takePendingReply() whatsappReply {
 	return p.pendingReply
 }
 
-// reportReplyOutcome reports what one status query answer attempt did. The handler
-// and the responder share this wording, so a queued answer is reported the same
-// way at both sites.
-func reportReplyOutcome(attempted, retryable bool, err error) {
+// reportReplyOutcome reports what one status query answer attempt did and
+// records a failure in the error store. The handler and the responder share
+// this wording, so a queued answer is reported the same way at both sites.
+func reportReplyOutcome(store *ErrorStore, attempted, retryable bool, err error) {
 	switch {
 	case err != nil && retryable:
+		store.Record("whatsapp", err)
 		log.Printf("Failed to answer a WhatsApp status query, so the answer is sent again: %v", err)
 	case err != nil:
+		store.Record("whatsapp", err)
 		log.Printf("Failed to answer a WhatsApp status query, so it is not sent again: %v", err)
 	case !attempted:
 		log.Printf("Status query answer is deferred by the Retry-After pacing window")
@@ -338,7 +340,7 @@ func (p *whatsappPublisher) publishLocked(reply whatsappReply) sendOutcome {
 // status query answers a retryable failure left queued. The handler answers
 // queries; this loop only schedules retries. main starts the responder when a
 // publisher exists and keeps no WhatsApp state of its own.
-func runWhatsappResponder(publisher *whatsappPublisher, server *webhookServer) {
+func runWhatsappResponder(publisher *whatsappPublisher, server *webhookServer, store *ErrorStore) {
 	if server == nil {
 		// No webhook, so no query can arrive and nothing can be queued.
 		return
@@ -364,7 +366,7 @@ func runWhatsappResponder(publisher *whatsappPublisher, server *webhookServer) {
 	for range ticker.C {
 		if reply := publisher.takePendingReply(); reply.Text != "" {
 			attempted, retryable, err := publisher.publishReply(reply)
-			reportReplyOutcome(attempted, retryable, err)
+			reportReplyOutcome(store, attempted, retryable, err)
 		}
 	}
 }

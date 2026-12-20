@@ -225,9 +225,11 @@ func main() {
 		return
 	}
 
+	errorStore := NewErrorStore()
+
 	publisher := newWhatsAppPublisher(secrets)
 	if publisher != nil {
-		go runWhatsappResponder(publisher, newWebhookServer(secrets, settings, publisher))
+		go runWhatsappResponder(publisher, newWebhookServer(secrets, settings, publisher, errorStore), errorStore)
 	}
 	bot, err := tgbotapi.NewBotAPI(secrets.TelegramBotToken)
 	if err != nil {
@@ -235,8 +237,10 @@ func main() {
 	}
 
 	if secrets.YandexDiskClientToken != "" {
-		go runYandexMonitor(secrets.YandexDiskClientToken)
+		go runYandexMonitor(secrets.YandexDiskClientToken, errorStore)
 	}
+
+	go runOutlineMonitor(errorStore)
 
 	// msgText is the monitoring start text. The outer loop retries the same
 	// message when the Telegram send fails, so the text is not regenerated per
@@ -253,6 +257,7 @@ func main() {
 				log.Fatalf("Failed to send initial message (chat not found): %v", err)
 			}
 			log.Printf("Failed to send initial message: %v", err)
+			errorStore.Record("telegram", err)
 			time.Sleep(RetryDelay)
 			continue
 		}
@@ -273,12 +278,16 @@ func main() {
 			}
 
 			updateText := fmt.Sprintf("Связь есть %s (сообщение будет обновляться каждую минуту, пока есть связь)", timeStr)
+			if report := errorStore.Report(); report != nil {
+				updateText += "\nПоследние ошибки:\n" + report.String()
+			}
 			editMsg := tgbotapi.NewEditMessageText(settings.TelegramChannelID, msgID, updateText)
 
 			if _, err := bot.Send(editMsg); err == nil {
 				continue
 			} else {
 				log.Printf("Error updating message: %v", err)
+				errorStore.Record("telegram", err)
 			}
 
 			updateFailed = true
