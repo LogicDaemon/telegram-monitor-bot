@@ -241,6 +241,7 @@ func main() {
 	}
 
 	go runOutlineMonitor(errorStore)
+	go runOutlineISPReporter(errorStore)
 
 	// msgText is the monitoring start text. The outer loop retries the same
 	// message when the Telegram send fails, so the text is not regenerated per

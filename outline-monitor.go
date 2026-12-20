@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,7 +20,87 @@ const (
 	OutlineAccessFilename = "/opt/outline/access.txt"
 	OutlineCheckPath      = "/access-keys"
 	OutlineCheckInterval  = time.Minute
+
+	PrometheusURL = "http://127.0.0.1:9090"
+	// ISP list refresh cadence: the 2-week window changes slowly, so the
+	// Prometheus query runs hourly instead of on the health check interval.
+	ISPReportInterval = time.Hour
 )
+
+// promQuery runs a single PromQL instant query against Prometheus and
+// returns the "value" field of the first result.
+func promQuery(query string) (string, error) {
+	endpoint := PrometheusURL + "/api/v1/query?query=" + url.QueryEscape(query)
+	response, err := http.Get(endpoint)
+	if err != nil {
+		return "", fmt.Errorf("error requesting Prometheus: %w", err)
+	}
+	defer response.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil {
+		return "", fmt.Errorf("error reading Prometheus response: %w", err)
+	}
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("Prometheus returned %s: %s", response.Status, strings.TrimSpace(string(body)))
+	}
+
+	var result struct {
+		Status string `json:"status"`
+		Data   struct {
+			Result []struct {
+				Value [2]json.RawMessage `json:"value"`
+			} `json:"result"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return "", fmt.Errorf("error parsing Prometheus response: %w", err)
+	}
+	if result.Status != "success" {
+		return "", fmt.Errorf("Prometheus query failed with status %q", result.Status)
+	}
+	if len(result.Data.Result) == 0 {
+		return "", nil
+	}
+	return string(result.Data.Result[0].Value[1]), nil
+}
+
+// reportOutlineISPs queries the ISPs (by ASN) with shadowsocks tunnel
+// traffic in the last 24 hours and 2 weeks, and records the lists as a
+// status in the store.
+func reportOutlineISPs(store *StatusStore) {
+	const metric = "shadowsocks_tunnel_time_seconds_per_location"
+
+	var b strings.Builder
+	for _, window := range []string{"24h", "2w"} {
+		isps, err := promQuery(fmt.Sprintf(
+			"group by (asorg) (increase(%s[%s])) > 0", metric, window))
+		if err != nil {
+			store.RecordError("outline-isps", err)
+			return
+		}
+		if isps == "" {
+			isps = "none"
+		}
+		if b.Len() > 0 {
+			b.WriteString("; ")
+		}
+		fmt.Fprintf(&b, "%s: %s", window, isps)
+	}
+	store.Record("isps", b.String())
+}
+
+// runOutlineISPReporter periodically reports the connected ISPs to the
+// status store.
+func runOutlineISPReporter(store *StatusStore) {
+	reportOutlineISPs(store)
+
+	ticker := time.NewTicker(ISPReportInterval)
+	defer ticker.Stop()
+	for range ticker.C {
+		reportOutlineISPs(store)
+	}
+}
 
 // outlineAccess holds the fields of the Outline access.txt file needed for
 // the health check: the SHA-256 pin of the self-signed server certificate
