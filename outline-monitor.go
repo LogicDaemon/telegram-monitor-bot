@@ -125,7 +125,7 @@ func checkOutlineHealth(client *http.Client, apiURL *url.URL) error {
 // runOutlineMonitor periodically checks the Outline (Shadowsocks) health,
 // logs the result, and reports failures to the error store. It panics when
 // the access file exists but cannot be used.
-func runOutlineMonitor(store *ErrorStore) {
+func runOutlineMonitor(store *StatusStore) {
 	access, err := parseOutlineAccess(OutlineAccessFilename)
 	if err != nil {
 		log.Panicf("Error parsing Outline access file: %v", err)
@@ -146,7 +146,7 @@ func runOutlineMonitor(store *ErrorStore) {
 	for {
 		if err := checkOutlineHealth(client, access.apiURL); err != nil {
 			log.Printf("Outline health check failed: %v", err)
-			store.Record("outline", err)
+			store.RecordError("outline", err)
 		} else {
 			log.Println("Outline health check: OK")
 		}

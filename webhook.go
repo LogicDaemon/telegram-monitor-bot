@@ -226,7 +226,7 @@ type webhookServer struct {
 	statusRegexp  *regexp.Regexp
 	publisher     *whatsappPublisher
 	state         *webhookState
-	errorStore    *ErrorStore
+	errorStore    *StatusStore
 }
 
 // newWebhookServer returns nil when the webhook is not fully configured. With
@@ -251,7 +251,7 @@ func missingWebhookFields(secrets *Secrets, settings *Settings) []string {
 	return missing
 }
 
-func newWebhookServer(secrets *Secrets, settings *Settings, publisher *whatsappPublisher, errorStore *ErrorStore) *webhookServer {
+func newWebhookServer(secrets *Secrets, settings *Settings, publisher *whatsappPublisher, errorStore *StatusStore) *webhookServer {
 	missing := missingWebhookFields(secrets, settings)
 	if len(missing) != 0 {
 		log.Printf("Warning: webhook server is disabled: missing required configuration: %s", strings.Join(missing, ", "))
@@ -518,7 +518,7 @@ func (s *webhookServer) handleMessages(messages []webhookMessageRecord) {
 
 		replyText := fmt.Sprintf("Связь есть %s", time.Now().Format(time.RFC1123))
 		if report := s.errorStore.Report(); report != nil {
-			replyText += "\n\nПоследние ошибки:\n" + report.String()
+			replyText += "\n" + report.String()
 		}
 		reply := whatsappReply{
 			Text:   replyText,

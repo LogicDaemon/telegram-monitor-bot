@@ -6,6 +6,7 @@ After=network.target
 Type=simple
 ExecStart=/usr/local/bin/telegram-monitor
 User=$USER
+SupplementaryGroups=outline-secret
 Restart=on-failure
 
 [Install]

@@ -225,7 +225,7 @@ func main() {
 		return
 	}
 
-	errorStore := NewErrorStore()
+	errorStore := NewStatusStore()
 
 	publisher := newWhatsAppPublisher(secrets)
 	if publisher != nil {
@@ -257,7 +257,7 @@ func main() {
 				log.Fatalf("Failed to send initial message (chat not found): %v", err)
 			}
 			log.Printf("Failed to send initial message: %v", err)
-			errorStore.Record("telegram", err)
+			errorStore.RecordError("telegram", err)
 			time.Sleep(RetryDelay)
 			continue
 		}
@@ -287,7 +287,7 @@ func main() {
 				continue
 			} else {
 				log.Printf("Error updating message: %v", err)
-				errorStore.Record("telegram", err)
+				errorStore.RecordError("telegram", err)
 			}
 
 			updateFailed = true

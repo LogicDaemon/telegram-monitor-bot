@@ -116,7 +116,7 @@ func uploadToYandexDisk(
 	return nil
 }
 
-func runYandexMonitor(clientToken string, store *ErrorStore) {
+func runYandexMonitor(clientToken string, store *StatusStore) {
 	client := &http.Client{Timeout: time.Minute}
 	uploadURLRequest, err := newYandexUploadURLRequest(clientToken)
 	if err != nil {
@@ -143,7 +143,7 @@ func runYandexMonitor(clientToken string, store *ErrorStore) {
 			)
 		}
 		if report := store.Report(); report != nil {
-			statusText += "\n\nПоследние ошибки:\n" + report.String()
+			statusText += "\n" + report.String()
 		}
 
 		if err := uploadToYandexDisk(client, uploadURLRequest, statusText); err == nil {
@@ -153,7 +153,7 @@ func runYandexMonitor(clientToken string, store *ErrorStore) {
 			<-ticker.C
 			continue
 		} else {
-			store.Record("yandex.disk", err)
+			store.RecordError("yandex.disk", err)
 			errMsg = fmt.Sprintf("Error uploading Yandex Disk status: %v", err)
 		}
 		log.Print(errMsg)
