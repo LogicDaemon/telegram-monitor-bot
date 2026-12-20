@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 )
@@ -28,41 +29,61 @@ const (
 )
 
 // promQuery runs a single PromQL instant query against Prometheus and
-// returns the "value" field of the first result.
-func promQuery(query string) (string, error) {
+// returns the raw "data.result" array as JSON.
+func promQuery(query string) (json.RawMessage, error) {
 	endpoint := PrometheusURL + "/api/v1/query?query=" + url.QueryEscape(query)
 	response, err := http.Get(endpoint)
 	if err != nil {
-		return "", fmt.Errorf("error requesting Prometheus: %w", err)
+		return nil, fmt.Errorf("error requesting Prometheus: %w", err)
 	}
 	defer response.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil {
-		return "", fmt.Errorf("error reading Prometheus response: %w", err)
+		return nil, fmt.Errorf("error reading Prometheus response: %w", err)
 	}
 	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Prometheus returned %s: %s", response.Status, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("Prometheus returned %s: %s", response.Status, strings.TrimSpace(string(body)))
 	}
 
 	var result struct {
-		Status string `json:"status"`
-		Data   struct {
-			Result []struct {
-				Value [2]json.RawMessage `json:"value"`
-			} `json:"result"`
-		} `json:"data"`
+		Status string          `json:"status"`
+		Data   json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
-		return "", fmt.Errorf("error parsing Prometheus response: %w", err)
+		return nil, fmt.Errorf("error parsing Prometheus response: %w", err)
 	}
 	if result.Status != "success" {
-		return "", fmt.Errorf("Prometheus query failed with status %q", result.Status)
+		return nil, fmt.Errorf("Prometheus query failed with status %q", result.Status)
 	}
-	if len(result.Data.Result) == 0 {
-		return "", nil
+	return result.Data, nil
+}
+
+// promQueryLabels runs a PromQL instant query and returns the "asorg" label
+// of each result series, unquoted.
+func promQueryLabels(query string) ([]string, error) {
+	data, err := promQuery(query)
+	if err != nil {
+		return nil, err
 	}
-	return string(result.Data.Result[0].Value[1]), nil
+
+	var parsed struct {
+		Result []struct {
+			Metric map[string]string `json:"metric"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil, fmt.Errorf("error parsing Prometheus result: %w", err)
+	}
+
+	isps := make([]string, 0, len(parsed.Result))
+	for _, series := range parsed.Result {
+		if asorg := series.Metric["asorg"]; asorg != "" {
+			isps = append(isps, asorg)
+		}
+	}
+	sort.Strings(isps)
+	return isps, nil
 }
 
 // reportOutlineISPs queries the ISPs (by ASN) with shadowsocks tunnel
@@ -73,21 +94,22 @@ func reportOutlineISPs(store *StatusStore) {
 
 	var b strings.Builder
 	for _, window := range []string{"24h", "2w"} {
-		isps, err := promQuery(fmt.Sprintf(
+		isps, err := promQueryLabels(fmt.Sprintf(
 			"group by (asorg) (increase(%s[%s])) > 0", metric, window))
 		if err != nil {
-			store.RecordError("outline-isps", err)
+			store.RecordError("ISPs", err)
 			return
 		}
-		if isps == "" {
-			isps = "none"
-		}
 		if b.Len() > 0 {
-			b.WriteString("; ")
+			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "%s: %s", window, isps)
+		if len(isps) == 0 {
+			fmt.Fprintf(&b, "%s: none", window)
+			continue
+		}
+		fmt.Fprintf(&b, "%s: %s", window, strings.Join(isps, ",\n"))
 	}
-	store.Record("isps", b.String())
+	store.RecordStatus("Провайдеры", b.String())
 }
 
 // runOutlineISPReporter periodically reports the connected ISPs to the
