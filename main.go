@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -198,17 +197,6 @@ func printInstructions() {
 	fmt.Println("   from participants. An omitted or empty expression matches every message.")
 }
 
-// monitoringStartMessage is the message that opens the monitoring period. The
-// per-minute updates that follow carry the current time, so this text is the
-// statement that monitoring began at this moment.
-func monitoringStartMessage() string {
-	return fmt.Sprintf("Наблюдение начато %s", time.Now().Format(time.RFC1123))
-}
-
-func monitoringRetryMessage() string {
-	return fmt.Sprintf("Был сбой, переподключение %s", time.Now().Format(time.RFC1123))
-}
-
 // main executes the service.
 func main() {
 	secrets, err := loadSecrets()
@@ -248,61 +236,5 @@ func main() {
 	// message when the Telegram send fails, so the text is not regenerated per
 	// iteration: a retried send repeats the same start time, and the per-minute
 	// updates that follow carry the current time.
-	msgText := monitoringStartMessage()
-
-	for {
-		msgConf := tgbotapi.NewMessage(settings.TelegramChannelID, msgText)
-
-		msg, err := bot.Send(msgConf)
-		if err != nil {
-			if strings.Contains(err.Error(), "chat not found") {
-				log.Fatalf("Failed to send initial message (chat not found): %v", err)
-			}
-			log.Printf("Failed to send initial message: %v", err)
-			errorStore.RecordError("telegram", err)
-			time.Sleep(RetryDelay)
-			continue
-		}
-
-		msgID := msg.MessageID
-		initialDay := time.Now().YearDay()
-		ticker := time.NewTicker(time.Minute)
-		updateFailed := false
-		timeStr := ""
-
-		// Loop to update message
-		for range ticker.C {
-			now := time.Now()
-			if now.YearDay() == initialDay {
-				timeStr = fmt.Sprintf(" %s", now.Format("15:04 MST"))
-			} else {
-				timeStr = fmt.Sprintf(" %s", now.Format("02.01.2006 15:04 MST"))
-			}
-
-			updateText := fmt.Sprintf("Связь есть %s (сообщение будет обновляться каждую минуту, пока есть связь)", timeStr)
-			if report := errorStore.Report(); report != nil {
-				updateText += "\n" + report.String()
-			}
-			editMsg := tgbotapi.NewEditMessageText(settings.TelegramChannelID, msgID, updateText)
-
-			if _, err := bot.Send(editMsg); err == nil {
-				continue
-			} else {
-				log.Printf("Error updating message: %v", err)
-				errorStore.RecordError("telegram", err)
-			}
-
-			updateFailed = true
-			ticker.Stop()
-			break
-		}
-
-		if updateFailed {
-			// The updates stopped, so the next successful send opens a new
-			// monitoring period: the start time is taken here, and the outer loop
-			// sends it as the new initial message.
-			time.Sleep(RetryDelay)
-			msgText = monitoringRetryMessage()
-		}
-	}
+	runTelegramNotifier(settings, bot, errorStore)
 }
