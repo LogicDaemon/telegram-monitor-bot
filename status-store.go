@@ -49,7 +49,6 @@ func (r *StatusReports) String() string {
 	return b.String()
 }
 
-
 // StatusStore collects the last status and the last error from each producer
 // source. Producers send reports through Record and RecordError; consumers
 // read the merged state through Report without blocking. Each source keeps
