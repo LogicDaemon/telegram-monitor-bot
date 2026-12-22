@@ -93,21 +93,26 @@ func reportOutlineISPs(store *StatusStore) {
 	const metric = "shadowsocks_tunnel_time_seconds_per_location"
 
 	var b strings.Builder
-	for _, window := range []string{"24h", "2w"} {
+	seenISPs := make(map[string]struct{})
+	for _, window := range []string{"1h", "24h", "1w", "30d"} {
 		isps, err := promQueryLabels(fmt.Sprintf(
 			"group by (asorg) (increase(%s[%s])) > 0", metric, window))
 		if err != nil {
 			store.RecordError("ISPs", err)
 			return
 		}
-		if b.Len() > 0 {
-			b.WriteString("\n")
+		filtered := isps[:0]
+		for _, isp := range isps {
+			if _, ok := seenISPs[isp]; ok {
+				continue
+			}
+			seenISPs[isp] = struct{}{}
+			filtered = append(filtered, isp)
 		}
-		if len(isps) == 0 {
-			fmt.Fprintf(&b, "%s: none", window)
+		if len(filtered) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "%s: %s", window, strings.Join(isps, ",\n"))
+		fmt.Fprintf(&b, "%s: %s\n", window, strings.Join(filtered, ",\n"))
 	}
 	store.RecordStatus("Провайдеры", b.String())
 }
